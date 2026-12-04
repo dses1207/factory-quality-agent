@@ -114,7 +114,7 @@ def cpk(points_readings: list[list[float]], usl: float, lsl: float) -> float | N
 
 
 def severity_floor(rules: list[str]) -> str:
-    return min((SEVERITY_FLOOR[r] for r in rules), key=SEVERITY_ORDER.__getitem__, default="P3")
+    return min((SEVERITY_FLOOR.get(r, "P3") for r in rules), key=SEVERITY_ORDER.__getitem__, default="P3")
 
 
 def max_severity(a: str, b: str) -> str:

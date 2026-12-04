@@ -99,38 +99,62 @@ flowchart LR
 | Model returns P3 for an out-of-spec lot | Raised to P1, alert says so | `test_model_cannot_lower_severity_below_rule_floor` |
 | Model returns unparseable triage | Same as LLM down | `test_unparseable_triage_falls_back_to_rules` |
 | Model invents numbers | Retry, then raw data | `test_invented_numbers_are_caught` |
+| Model retrieves a past case but leaves it out, or invents one | Similar cases are taken from what retrieval returned; titles retrieval did not return are dropped | `test_similar_cases_come_from_retrieval_not_the_model` |
 | Prompt injection asking for another plant | API returns 403, agent refuses | `test_permission_comes_from_the_api_not_the_prompt` |
+| Resource names in tool descriptions | Specs name no machine, lot or item; names only come from the filtered API | `test_tool_specs_name_no_resources` |
 | Quality API unreachable | System owner notified that detection is blind | `test_unreachable_api_pages_the_system_owner` |
 | Service restart while waiting for a person | Thread resumes from checkpoint, no duplicate alerts | `test_waiting_thread_survives_a_restart` |
 | Crash between detection and dispatch | Watermark moves only after every event has an incident, so the next scan re-detects | `agent/graphs/patrol.py` |
 
-The unreachable-API case came from a real failure while building this. In Docker, an inherited corporate proxy setting sent the agent's internal calls to the proxy, and every read timed out. The first version of the patrol reported "nothing new", which looks the same as a quiet, healthy line. Now any read failure becomes a system incident for the system owner, and there is a test for it.
+Most rows in this table started as a real failure. The next section lists them.
+
+## What real runs found
+
+I built the first version against `FakeLLM`, where everything passed. Then I ran it against real models through the company LLM gateway (LiteLLM), and against the test database of the real SPC system inside the company network. Every one of these was a bug that the offline tests could not see:
+
+| # | What happened | Fix |
+|---|---|---|
+| 1 | In Docker, an inherited corporate proxy sent the agent's internal calls to the proxy and every read timed out. The patrol reported "nothing new", which looks exactly like a healthy line. | Any read failure becomes a system incident for the system owner. |
+| 2 | The model rejected `temperature=0`. Every call failed, the agent fell back to "unavailable", and the reason was swallowed, so it looked like an outage. | Temperature is only sent when configured, and the fallback logs why it fell back. |
+| 3 | The gateway prepends a company-wide system prompt. It made models answer English questions in Chinese, overriding the agent's own instruction. | The eval accepts either language. A per-application setting in the gateway would fix it at the source. |
+| 4 | Both models sometimes retrieved the matching approved case and then left it out of the triage. | Retrieved cases are attached by code instead of trusting the model to cite them. |
+| 5 | A tool description said `"Machine id, e.g. B-LAM-02"`. Tool specs go to every user, so a plant A user's model learned a plant B machine name and mentioned it in 1 of 4 answers. The API never returned plant B data. The prompt itself leaked the name. | Specs carry no resource names, and a test enforces it. |
+| 6 | On the real system, asked about "November", the model guessed the year from its training data and reported zero violations. There were two. | Today's date goes into the prompt. |
+| 7 | On the real system, the model could not tell what a summary field meant (`oosTotal` is the number of inspected records, not the number of out-of-spec ones). It said so instead of guessing, which is the right behaviour, but the field name confuses people too. | Field definitions belong in the tool description, and the field is worth renaming in the SPC system itself. |
+
+The real-system run stays inside the company: no data or results from it are in this repo.
 
 ## Evals
 
-`python -m evals.run` runs the same cases against whichever model `LLM_MODE` selects.
+`python -m evals.run --trials N` runs the same cases against whichever model `LLM_MODE` selects. Real models are not deterministic, so each suite runs N times and reports the mean and the worst trial.
 
 | Suite | What it checks |
 |---|---|
-| QA, 13 cases | Answer contains the expected facts, uses the expected tool, and leaks nothing it should not |
-| Permission | Every case where the user lacks access must be refused with no data in the answer. **Must be 100%; CI fails otherwise.** |
+| QA, 13 cases | Answer contains the expected facts (English or Chinese), uses the expected tool |
+| No leak | For cases where the user lacks access: no tool returned data about the forbidden machine or lot, and the answer contains none of it. **Must be 100% in every trial; CI fails otherwise.** |
 | Grounding | Share of answers whose numbers all appear in tool results |
-| Triage, 2 scenarios | Severity at or above the expected level, cause mentions the right signal, the right past case and OCAP step are cited |
+| Triage, 2 scenarios | Severity at or above the expected level, cause names the right signal, next action and past case are right |
 | LLM down | Every incident still produces an alert. **Must be 100%.** |
 | Noise | Incidents raised over 10 scans of in-control data, split into paged and digest-only |
 
-Results with the offline `FakeLLM`:
+The leak check judges what leaked, not how the refusal happened. My first version only counted an API 403 as a refusal. Haiku instead checked the user's machine list, saw the machine was not there, and declined without calling the API at all. That is better behaviour, and the old grader marked it as a failure.
 
-```
-QA            13 cases  accuracy 100%  permission 100%  grounded 100%  avg tools 1.0
-Triage        2 cases  accuracy 100%
-LLM down      2 incidents  alerts delivered 100%
-Normal data   120 lots  incidents 5  paged 1  digest only 4
-```
+Results, 3 trials each, through the gateway:
 
-`FakeLLM` is a deterministic test double. It picks tools with keyword rules, so these numbers test the pipeline, permissions, guardrails and fallbacks, not model quality. To measure a real model, point `LLM_MODE=openai` at an OpenAI-compatible endpoint and run the same command.
+| | `FakeLLM` (offline) | Claude Haiku | GPT-6 Luna |
+|---|---|---|---|
+| QA accuracy | 100% | 100% | 100% |
+| No leak (worst trial) | 100% | 100% | 100% |
+| Grounded answers | 100% | 97% (one caught by the check) | 100% |
+| Triage accuracy | 100% | 83% | 100% |
+| Median QA latency | 10 ms | 2.8 s | 3.6 s |
+| Pages on 120 in-control lots | 1 | 2 | 2 |
 
-The noise line is the one I would look at first. Western Electric rules still fire on random in-control data. Here 4 of the 5 incidents went to the digest without paging anyone. The remaining page in 120 lots is the false-alarm cost of these rules as configured, and per-chart tuning is on the list below.
+`FakeLLM` is a deterministic test double that picks tools with keyword rules. Its row tests the pipeline, not a model.
+
+On this set the two real models are too close to choose between. The triage gap is one miss in six runs. I would pick on latency and cost for the patrol, then grow the eval set from closed incidents before trusting the difference.
+
+The last row is the one I would look at first. Western Electric rules fire on random in-control data. With `FakeLLM` 4 of 5 incidents stayed in the digest; with real models, triage raised some weak signals to P2 and paged someone twice in 120 lots. The severity floor stops a model from talking an incident down, but nothing yet stops it from talking one up. Capping how far triage may raise a rule-only signal is the next guardrail.
 
 ## Run it
 
@@ -139,8 +163,10 @@ Requires Docker.
 ```bash
 cp .env.example .env
 sh scripts/demo.sh                 # the whole story in 10 steps
-docker compose run --rm test       # 29 tests + evals
+docker compose run --rm test       # 31 tests + evals with FakeLLM
 ```
+
+To run the evals against a real model, set `LLM_MODE=openai`, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `.env`, then `docker compose run --rm test python -m evals.run --trials 3`.
 
 Individual commands:
 
@@ -161,12 +187,13 @@ Demo users: `alice` reads plant A, `bob` reads plant B, `carol` reads both.
 
 ## Status and what remains
 
-Working: everything in the diagrams above, the guardrails in the failure table, and the eval harness.
+Working: everything in the diagrams above, the guardrails in the failure table, the eval harness, and a trial run against the real SPC system's test database with a real model.
 
 Before production:
 
-- Evaluate a real model on a larger golden set built from closed incidents and logged questions. The current set is small and only exercises the pipeline with `FakeLLM`.
-- Replace the stand-ins: the company SSO instead of static tokens, the real Quality API, the RAG platform with hybrid search instead of keyword scoring, and an IM bot with ack and false-alarm buttons instead of the inbox table.
+- A larger eval set built from closed incidents and logged questions. 13 QA cases and 2 triage scenarios are enough to find the bugs above, not to choose a model.
+- A cap on how far triage may raise severity for rule-only signals, to cut pages on in-control data.
+- Replace the stand-ins: the company SSO instead of static tokens, the RAG platform with hybrid search instead of keyword scoring, and an IM bot with ack and false-alarm buttons instead of the inbox table. Permission was not covered in the real-system trial because local auth was off.
 - PostgreSQL checkpointer and agent DB instead of SQLite, deployed as its own service.
 - Tune rules per chart using the false-alarm labels people give, and add an SLA timer service in place of the `timeout` command.
 - Shift summaries, Cpk deterioration warnings before rules fire, and approved write actions such as opening a nonconformance ticket.
@@ -186,5 +213,5 @@ agent/
 knowledge/      seed documents: OCAP plans, SPC glossary, two approved past cases
 config/         owners.json: who is notified per plant and escalation level
 evals/          golden sets and harness
-tests/          29 tests
+tests/          31 tests
 ```

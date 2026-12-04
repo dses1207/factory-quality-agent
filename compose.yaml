@@ -31,6 +31,7 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-}
     volumes: [data:/app/data]
     depends_on: [api]
     profiles: [cli]
@@ -47,6 +48,7 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-}
     volumes: [data:/app/data]
     depends_on: [api]
     profiles: [patrol]
@@ -54,6 +56,13 @@ services:
   test:
     build: .
     command: sh -c "python -m pytest && python -m evals.run"
+    environment:
+      LLM_MODE: ${LLM_MODE:-fake}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-}
+      NO_PROXY: localhost,127.0.0.1
     profiles: [cli]
 
 volumes:

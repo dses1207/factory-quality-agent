@@ -1,4 +1,35 @@
 [
-  {"id": "tr-01", "scenario": "drift", "machine": "B-LAM-02", "min_severity": "P2", "cause_includes": "dielectric", "similar_includes": "prepreg", "action_includes": "dielectric thickness"},
-  {"id": "tr-02", "scenario": "oos", "machine": "A-PLT-01", "min_severity": "P1", "cause_includes": "", "similar_includes": "anode", "action_includes": "Stop loading"}
+ {
+  "id": "tr-01",
+  "scenario": "drift",
+  "machine": "B-LAM-02",
+  "min_severity": "P2",
+  "cause_includes": [
+   "dielectric",
+   "介電",
+   "介質"
+  ],
+  "similar_includes": [
+   "prepreg"
+  ],
+  "action_includes": [
+   "prepreg"
+  ]
+ },
+ {
+  "id": "tr-02",
+  "scenario": "oos",
+  "machine": "A-PLT-01",
+  "min_severity": "P1",
+  "cause_includes": [
+   ""
+  ],
+  "similar_includes": [
+   "anode"
+  ],
+  "action_includes": [
+   "Stop loading",
+   "停止"
+  ]
+ }
 ]

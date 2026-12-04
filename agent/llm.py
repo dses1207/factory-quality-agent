@@ -9,9 +9,12 @@ to evaluate actual model behaviour with the same eval set.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
+
+log = logging.getLogger("agent.llm")
 
 
 class LLMError(RuntimeError):
@@ -35,20 +38,29 @@ class Reply:
 
 
 class OpenAICompatLLM:
-    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0):
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60.0,
+                 temperature: float | None = None):
         from openai import OpenAI
 
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=1)
         self.model = model
+        # Some models reject temperature=0 (found in the first real run), so it is only sent when configured.
+        self.temperature = temperature
+        self.last_error: str | None = None
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, task: str = "") -> Reply:
         try:
-            kwargs = {"model": self.model, "messages": messages, "temperature": 0}
+            kwargs = {"model": self.model, "messages": messages}
+            if self.temperature is not None:
+                kwargs["temperature"] = self.temperature
             if tools:
                 kwargs["tools"] = tools
             r = self.client.chat.completions.create(**kwargs)
         except Exception as exc:  # network, auth, rate limit, timeout: the caller decides the fallback
-            raise LLMError(type(exc).__name__) from exc
+            # keep the reason: a fallback that hides why it fell back looks like an outage forever
+            self.last_error = f"{type(exc).__name__}: {str(exc)[:300]}"
+            log.warning("llm call failed task=%s %s", task, self.last_error)
+            raise LLMError(self.last_error) from exc
         m = r.choices[0].message
         calls = []
         for c in m.tool_calls or []:
@@ -220,5 +232,6 @@ def get_llm():
             base_url=os.environ["LLM_BASE_URL"],
             api_key=os.environ.get("LLM_API_KEY", "none"),
             model=os.environ.get("LLM_MODEL", "gpt-4o-mini"),
+            temperature=float(os.environ["LLM_TEMPERATURE"]) if os.environ.get("LLM_TEMPERATURE") else None,
         )
     raise ValueError(f"unknown LLM_MODE {mode}")

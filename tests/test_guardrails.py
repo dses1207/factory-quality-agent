@@ -97,3 +97,34 @@ def test_unreachable_api_pages_the_system_owner(tmp_path):
     assert out["failures"] and out["started"] == []
     system = [n for n in rt.store.notifications() if n["kind"] == "system"]
     assert system and system[0]["recipient"] == rt.owners["system_owner"]
+
+
+class ForgetsAndInventsCases(FakeLLM):
+    """Retrieves the right case, then lists an invented one instead."""
+
+    def chat(self, messages, tools=None, task=""):
+        r = super().chat(messages, tools, task)
+        if task == "triage" and not r.tool_calls:
+            t = json.loads(r.content)
+            t["similar_cases"] = ["Case - something that never happened"]
+            return Reply(json.dumps(t))
+        return r
+
+
+def test_similar_cases_come_from_retrieval_not_the_model(make_env):
+    env = make_env(ForgetsAndInventsCases())
+    inc = _oos_incident(env)
+    state = env.rt.graph("incident").get_state({"configurable": {"thread_id": inc["id"]}}).values
+    assert state["triage"]["similar_cases"] == ["Case - low copper thickness on plating line after anode depletion"]
+
+
+def test_tool_specs_name_no_resources():
+    """Specs are shared by all users; resource names in them bypass the API's permission filter."""
+    import re
+
+    from agent.tools import TOOL_SPECS
+    from quality_api import data as qdata
+
+    text = json.dumps(TOOL_SPECS)
+    assert not re.search(r"[A-Z]-[A-Z]{3}-\d{2}", text)
+    assert not any(item in text for item in qdata.ITEMS)

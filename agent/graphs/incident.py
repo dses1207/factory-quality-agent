@@ -11,6 +11,7 @@ notification because finished nodes are not re-run.
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -57,11 +58,12 @@ def build(rt):
         e = state["event"]
         floor = severity_floor(e["rules"])
         tools = rt.tools(rt.patrol_token, "patrol-bot", state["incident_id"])
-        messages = [{"role": "system", "content": TRIAGE_PROMPT},
+        messages = [{"role": "system", "content": TRIAGE_PROMPT + f"\nToday is {date.today().isoformat()}."},
                     {"role": "user", "content": json.dumps(e, ensure_ascii=False)}]
         try:
-            reply, _ = tool_loop(rt.llm, messages, tools, task="triage")
+            reply, results = tool_loop(rt.llm, messages, tools, task="triage")
             t = _validate(parse_json_object(reply.content))
+            t["similar_cases"] = _cases_from_retrieval(t["similar_cases"], results)
         except (LLMError, ValueError) as exc:
             # LLM down or bad output: never block the alert. Fall back to the rule result.
             return {"triage": {"error": str(exc)}, "triage_status": "skipped", "severity": floor,
@@ -176,6 +178,21 @@ def _validate(t: Any) -> dict:
             "recommended_actions": [str(x) for x in t.get("recommended_actions", [])][:5],
             "similar_cases": [str(x) for x in t.get("similar_cases", [])][:3],
             "evidence": [str(x) for x in t.get("evidence", [])][:8]}
+
+
+def _cases_from_retrieval(model_cases: list[str], results) -> list[str]:
+    """Similar cases come from what retrieval actually returned, not from the model's memory.
+
+    Found in the real-model eval: Haiku and gpt-6-luna both sometimes retrieved the matching
+    approved case and then left it out of their answer. So retrieved approved cases are attached
+    by code, and any title the model lists that retrieval did not return is dropped.
+    """
+    retrieved = []
+    for r in results:
+        if r.name == "search_knowledge" and isinstance(r.data, list):
+            retrieved += [d["title"] for d in r.data if d.get("kind") == "case"]
+    kept = [c for c in model_cases if c in retrieved]
+    return kept + [c for c in retrieved if c not in kept]
 
 
 def _summary(state: IncidentState) -> str:

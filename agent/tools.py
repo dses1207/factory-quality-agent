@@ -16,6 +16,9 @@ import httpx
 from .knowledge import Knowledge
 from .store import Store
 
+# Tool specs go to every user's model, whatever that user may read. They must never name a
+# machine, lot or item: an example like "e.g. B-LAM-02" leaked a plant B machine name to a
+# plant A user in the real-model eval. Names come only from list_machines, which the API filters.
 TOOL_SPECS = [
     {"type": "function", "function": {
         "name": "list_machines",
@@ -25,16 +28,16 @@ TOOL_SPECS = [
         "name": "get_control_chart",
         "description": "X-bar control chart for one machine and item: recent lot means, control and spec limits, and rule violations (OOS, R1-R4, TREND).",
         "parameters": {"type": "object", "properties": {
-            "machine": {"type": "string", "description": "Machine id, e.g. B-LAM-02"},
-            "item": {"type": "string", "enum": ["copper_thickness_um", "impedance_ohm", "dielectric_thickness_um"]},
+            "machine": {"type": "string", "description": "Machine id as returned by list_machines"},
+            "item": {"type": "string", "description": "Measured item as returned by list_machines for that machine"},
             "lots": {"type": "integer", "minimum": 5, "maximum": 100, "default": 30}},
             "required": ["machine", "item"]}}},
     {"type": "function", "function": {
         "name": "get_cpk_trend",
         "description": "Cpk per window of lots for one machine and item, oldest first.",
         "parameters": {"type": "object", "properties": {
-            "machine": {"type": "string"},
-            "item": {"type": "string", "enum": ["copper_thickness_um", "impedance_ohm", "dielectric_thickness_um"]},
+            "machine": {"type": "string", "description": "Machine id as returned by list_machines"},
+            "item": {"type": "string", "description": "Measured item as returned by list_machines for that machine"},
             "window": {"type": "integer", "minimum": 5, "maximum": 30, "default": 10}},
             "required": ["machine", "item"]}}},
     {"type": "function", "function": {
@@ -64,6 +67,10 @@ class ToolResult:
 
 @dataclass
 class Tools:
+    """Tools for the demo Quality API. Another backend (a real SPC system) subclasses this and
+    overrides `specs` and `call`; graphs only use those two plus `plants()`."""
+
+    specs = TOOL_SPECS
     base_url: str
     token: str
     actor: str

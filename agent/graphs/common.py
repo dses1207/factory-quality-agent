@@ -6,14 +6,14 @@ import json
 import re
 
 from ..llm import LLMError, Reply
-from ..tools import TOOL_SPECS, ToolResult, Tools
+from ..tools import ToolResult, Tools
 
 
 def tool_loop(llm, messages: list[dict], tools: Tools, task: str, max_steps: int = 6) -> tuple[Reply, list[ToolResult]]:
     """Let the model call tools until it answers. Raises LLMError if the model fails or never stops."""
     results: list[ToolResult] = []
     for _ in range(max_steps):
-        reply = llm.chat(messages, tools=TOOL_SPECS, task=task)
+        reply = llm.chat(messages, tools=tools.specs, task=task)
         messages.append(reply.as_message())
         if not reply.tool_calls:
             return reply, results
