@@ -1,0 +1,14 @@
+{
+  "_comment": "Who gets notified, per plant, per escalation level. Level 0 is the first notification; each timeout moves one level up.",
+  "plants": {
+    "A": {
+      "levels": [["a-shift-lead@example.com", "a-process-engineer@example.com"], ["a-quality-manager@example.com"]],
+      "access_contact": "the plant A quality manager"
+    },
+    "B": {
+      "levels": [["b-shift-lead@example.com", "b-process-engineer@example.com"], ["b-quality-manager@example.com"]],
+      "access_contact": "the plant B quality manager"
+    }
+  },
+  "system_owner": "quality-system-owner@example.com"
+}

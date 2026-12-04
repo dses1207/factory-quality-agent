@@ -1,0 +1,60 @@
+# docker compose up -d api            start the demo Quality API (seeds itself on first start)
+# docker compose run --rm agent ...   run agent commands, e.g. `patrol`, `incidents`, `ask --user bob "..."`
+# docker compose run --rm factory simulate drift     produce new lots
+# docker compose run --rm test        unit tests + evals
+services:
+  api:
+    build: .
+    command: uvicorn quality_api.app:app --host 0.0.0.0 --port 8000
+    environment:
+      QUALITY_DB: /app/data/quality.db
+    volumes: [data:/app/data]
+    ports: ["${API_PORT:-8008}:8000"]
+
+  factory:
+    build: .
+    entrypoint: ["python", "-m", "quality_api"]
+    environment:
+      QUALITY_DB: /app/data/quality.db
+    volumes: [data:/app/data]
+    profiles: [cli]
+
+  agent:
+    build: .
+    entrypoint: ["python", "-m", "agent"]
+    environment:
+      QUALITY_API_URL: http://api:8000
+      NO_PROXY: api,localhost,127.0.0.1
+      no_proxy: api,localhost,127.0.0.1
+      AGENT_DATA: /app/data/agent
+      LLM_MODE: ${LLM_MODE:-fake}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+    volumes: [data:/app/data]
+    depends_on: [api]
+    profiles: [cli]
+
+  patrol:
+    build: .
+    command: python -m agent patrol --every 60
+    environment:
+      QUALITY_API_URL: http://api:8000
+      NO_PROXY: api,localhost,127.0.0.1
+      no_proxy: api,localhost,127.0.0.1
+      AGENT_DATA: /app/data/agent
+      LLM_MODE: ${LLM_MODE:-fake}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+    volumes: [data:/app/data]
+    depends_on: [api]
+    profiles: [patrol]
+
+  test:
+    build: .
+    command: sh -c "python -m pytest && python -m evals.run"
+    profiles: [cli]
+
+volumes:
+  data:
