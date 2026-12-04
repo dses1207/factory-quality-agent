@@ -157,12 +157,24 @@ class FakeLLM:
             cause = "Only one item moved. Check the gauge and any recent machine adjustment first."
         hits = outputs["search_knowledge"] if isinstance(outputs["search_knowledge"], list) else []
         ocap = next((h for h in hits if h["kind"] == "ocap"), None)
-        actions = [line[2:] for line in (ocap["body"].splitlines() if ocap else []) if line.startswith("- ")][:3]
+        steps = [line[2:] for line in (ocap["body"].splitlines() if ocap else []) if line.startswith("- ")]
+        if not others:  # one item moved alone: the gauge check goes first
+            steps.sort(key=lambda s: "gauge" not in s)
+        actions = steps[:3]
+        chart = outputs["get_control_chart"]
+        latest = chart["points"][-1]["mean"] if chart.get("points") else None
+        side = "low" if latest is not None and latest < chart["limits"]["center"] else "high"
+
+        def matches(title: str) -> bool:  # stand-in for the model's judgement of "same symptom"
+            t = title.lower()
+            if "low" in t or "high" in t:
+                return side in t
+            return bool(others)
         result = {
             "severity": severity,
             "probable_cause": cause,
             "recommended_actions": actions or ["Hold the affected lots and review the control chart."],
-            "similar_cases": [h["title"] for h in hits if h["kind"] == "case"],
+            "similar_cases": [h["title"] for h in hits if h["kind"] == "case" and matches(h["title"])],
             "evidence": [f"{v['rule']} on {v['lotId']}" for v in outputs["get_control_chart"].get("violations", [])][-5:],
         }
         return Reply(json.dumps(result, ensure_ascii=False))

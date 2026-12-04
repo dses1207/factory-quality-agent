@@ -109,6 +109,10 @@ def simulate(conn: sqlite3.Connection, scenario: str, seed_value: int = 7) -> li
     - drift:  B-LAM-02 impedance creeps up over 8 lots while dielectric thickness thins
               (a resin / prepreg problem pattern)
     - oos:    one A-PLT-01 lot with copper far below the lower spec limit
+    - gauge:  one B-LAM-01 lot with impedance jumped beyond 3 sigma while dielectric thickness
+              did not move (points at the TDR gauge, not the material)
+    - copper_high: one A-PLT-02 lot with copper above the upper spec limit (no past case matches)
+    - weak:   A-PLT-02 copper sits slightly high for 8 lots; only the weak rules fire
     """
     rng = random.Random(seed_value)
     new: list[str] = []
@@ -121,6 +125,13 @@ def simulate(conn: sqlite3.Connection, scenario: str, seed_value: int = 7) -> li
             new.append(_insert_lot(conn, "B-LAM-02", {"impedance_ohm": 0.35 * k, "dielectric_thickness_um": -0.5 * k}, rng))
     elif scenario == "oos":
         new.append(_insert_lot(conn, "A-PLT-01", {"copper_thickness_um": -6.5}, rng))
+    elif scenario == "gauge":
+        new.append(_insert_lot(conn, "B-LAM-01", {"impedance_ohm": 2.2}, rng))
+    elif scenario == "copper_high":
+        new.append(_insert_lot(conn, "A-PLT-02", {"copper_thickness_um": 6.5}, rng))
+    elif scenario == "weak":
+        for _ in range(8):
+            new.append(_insert_lot(conn, "A-PLT-02", {"copper_thickness_um": 0.5}, rng))
     else:
         raise ValueError(f"unknown scenario: {scenario}")
     conn.commit()

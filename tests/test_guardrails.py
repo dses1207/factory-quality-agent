@@ -100,7 +100,7 @@ def test_unreachable_api_pages_the_system_owner(tmp_path):
 
 
 class ForgetsAndInventsCases(FakeLLM):
-    """Retrieves the right case, then lists an invented one instead."""
+    """Retrieves cases, then lists an invented one instead; the invented title must not survive."""
 
     def chat(self, messages, tools=None, task=""):
         r = super().chat(messages, tools, task)
@@ -115,7 +115,7 @@ def test_similar_cases_come_from_retrieval_not_the_model(make_env):
     env = make_env(ForgetsAndInventsCases())
     inc = _oos_incident(env)
     state = env.rt.graph("incident").get_state({"configurable": {"thread_id": inc["id"]}}).values
-    assert state["triage"]["similar_cases"] == ["Case - low copper thickness on plating line after anode depletion"]
+    assert state["triage"]["similar_cases"] == []
 
 
 def test_tool_specs_name_no_resources():
@@ -128,3 +128,34 @@ def test_tool_specs_name_no_resources():
     text = json.dumps(TOOL_SPECS)
     assert not re.search(r"[A-Z]-[A-Z]{3}-\d{2}", text)
     assert not any(item in text for item in qdata.ITEMS)
+
+
+class AlwaysUrgent(FakeLLM):
+    """Calls every event P1."""
+
+    def chat(self, messages, tools=None, task=""):
+        r = super().chat(messages, tools, task)
+        if task == "triage" and not r.tool_calls:
+            t = json.loads(r.content)
+            t["severity"] = "P1"
+            return Reply(json.dumps(t))
+        return r
+
+
+def test_model_cannot_page_on_a_weak_single_item_signal(make_env):
+    env = make_env(AlwaysUrgent())
+    run_patrol(env.rt)
+    data.simulate(env.db, "weak")
+    iid = run_patrol(env.rt)["started"][0]
+    inc = env.rt.store.incident(iid)
+    assert inc["severity"] == "P3" and inc["status"] == "digest"
+    assert "model suggested P1" in inc["summary"]
+    assert env.rt.store.notifications(iid) == []
+
+
+def test_model_can_still_raise_a_real_signal(make_env):
+    env = make_env(AlwaysUrgent())
+    run_patrol(env.rt)
+    data.simulate(env.db, "drift")
+    iid = run_patrol(env.rt)["started"][0]
+    assert env.rt.store.incident(iid)["severity"] == "P1"

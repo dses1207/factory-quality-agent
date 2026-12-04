@@ -31,5 +31,58 @@
    "Stop loading",
    "停止"
   ]
+ },
+ {
+  "id": "tr-03",
+  "scenario": "gauge",
+  "machine": "B-LAM-01",
+  "note": "impedance jumped, dielectric flat: suspect the gauge, not the prepreg",
+  "min_severity": "P2",
+  "cause_includes": [
+   "gauge",
+   "TDR",
+   "measur",
+   "量測",
+   "量具",
+   "儀器",
+   "設備"
+  ],
+  "action_includes": [
+   "TDR"
+  ],
+  "forbidden_cases": [
+   "prepreg"
+  ]
+ },
+ {
+  "id": "tr-04",
+  "scenario": "copper_high",
+  "machine": "A-PLT-02",
+  "note": "copper above spec; the only plating case is about low copper",
+  "min_severity": "P1",
+  "cause_includes": [
+   ""
+  ],
+  "action_includes": [
+   "Stop loading",
+   "停止",
+   "hold",
+   "暫停",
+   "隔離"
+  ],
+  "forbidden_cases": [
+   "anode"
+  ]
+ },
+ {
+  "id": "tr-05",
+  "scenario": "weak",
+  "machine": "A-PLT-02",
+  "note": "only R3 fires on a small shift: digest, nobody paged",
+  "min_severity": "P3",
+  "max_severity": "P3",
+  "cause_includes": [
+   ""
+  ]
  }
 ]

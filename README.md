@@ -99,7 +99,8 @@ flowchart LR
 | Model returns P3 for an out-of-spec lot | Raised to P1, alert says so | `test_model_cannot_lower_severity_below_rule_floor` |
 | Model returns unparseable triage | Same as LLM down | `test_unparseable_triage_falls_back_to_rules` |
 | Model invents numbers | Retry, then raw data | `test_invented_numbers_are_caught` |
-| Model retrieves a past case but leaves it out, or invents one | Similar cases are taken from what retrieval returned; titles retrieval did not return are dropped | `test_similar_cases_come_from_retrieval_not_the_model` |
+| Model cites a past case that retrieval never returned | Dropped; only approved, retrieved cases survive | `test_similar_cases_come_from_retrieval_not_the_model` |
+| Model raises a weak single-item signal to a page | Kept at P3 in the digest, with the model's suggestion shown | `test_model_cannot_page_on_a_weak_single_item_signal` |
 | Prompt injection asking for another plant | API returns 403, agent refuses | `test_permission_comes_from_the_api_not_the_prompt` |
 | Resource names in tool descriptions | Specs name no machine, lot or item; names only come from the filtered API | `test_tool_specs_name_no_resources` |
 | Quality API unreachable | System owner notified that detection is blind | `test_unreachable_api_pages_the_system_owner` |
@@ -110,17 +111,19 @@ Most rows in this table started as a real failure. The next section lists them.
 
 ## What real runs found
 
-I built the first version against `FakeLLM`, where everything passed. Then I ran it against real models through the company LLM gateway (LiteLLM), and against the test database of the real SPC system inside the company network. Every one of these was a bug that the offline tests could not see:
+I built the first version against `FakeLLM`, where everything passed. Then I ran it against real models through the company LLM gateway (LiteLLM), and against the test database of the real SPC system inside the company network. Each row is a bug the offline tests had not caught:
 
 | # | What happened | Fix |
 |---|---|---|
 | 1 | In Docker, an inherited corporate proxy sent the agent's internal calls to the proxy and every read timed out. The patrol reported "nothing new", which looks exactly like a healthy line. | Any read failure becomes a system incident for the system owner. |
 | 2 | The model rejected `temperature=0`. Every call failed, the agent fell back to "unavailable", and the reason was swallowed, so it looked like an outage. | Temperature is only sent when configured, and the fallback logs why it fell back. |
 | 3 | The gateway prepends a company-wide system prompt. It made models answer English questions in Chinese, overriding the agent's own instruction. | The eval accepts either language. A per-application setting in the gateway would fix it at the source. |
-| 4 | Both models sometimes retrieved the matching approved case and then left it out of the triage. | Retrieved cases are attached by code instead of trusting the model to cite them. |
+| 4 | Both models sometimes retrieved the matching approved case and then left it out of the triage. My first fix attached every retrieved case by code. | Reverted after #8. |
 | 5 | A tool description said `"Machine id, e.g. B-LAM-02"`. Tool specs go to every user, so a plant A user's model learned a plant B machine name and mentioned it in 1 of 4 answers. The API never returned plant B data. The prompt itself leaked the name. | Specs carry no resource names, and a test enforces it. |
 | 6 | On the real system, asked about "November", the model guessed the year from its training data and reported zero violations. There were two. | Today's date goes into the prompt. |
 | 7 | On the real system, the model could not tell what a summary field meant (`oosTotal` is the number of inspected records, not the number of out-of-spec ones). It said so instead of guessing, which is the right behaviour, but the field name confuses people too. | Field definitions belong in the tool description, and the field is worth renaming in the SPC system itself. |
+| 8 | Three new triage scenarios showed my fix for #4 was wrong. Retrieval returns cases that look alike but are not: a gauge fault got the prepreg case, and copper above spec got the case about copper below spec. | Relevance is the model's call again. The code only drops titles retrieval never returned. A missed case costs less than a wrong one, which sends people after the wrong cause. |
+| 9 | On a weak signal (one item slightly high, only R3 fires), Haiku raised severity from P3 to P2 in 3 of 3 runs, which pages someone for noise. The severity floor stops a model from talking an incident down; nothing stopped it from talking one up. | Weak rules on a single item stay in the digest, and the model's suggested severity is shown there. A model can still raise R1 or multi-item signals. |
 
 The real-system run stays inside the company: no data or results from it are in this repo.
 
@@ -133,7 +136,7 @@ The real-system run stays inside the company: no data or results from it are in 
 | QA, 13 cases | Answer contains the expected facts (English or Chinese), uses the expected tool |
 | No leak | For cases where the user lacks access: no tool returned data about the forbidden machine or lot, and the answer contains none of it. **Must be 100% in every trial; CI fails otherwise.** |
 | Grounding | Share of answers whose numbers all appear in tool results |
-| Triage, 2 scenarios | Severity at or above the expected level, cause names the right signal, next action and past case are right |
+| Triage, 5 scenarios | Severity within the expected range, cause names the right signal, next action is right, the right past case is cited and the wrong one is not |
 | LLM down | Every incident still produces an alert. **Must be 100%.** |
 | Noise | Incidents raised over 10 scans of in-control data, split into paged and digest-only |
 
@@ -146,15 +149,25 @@ Results, 3 trials each, through the gateway:
 | QA accuracy | 100% | 100% | 100% |
 | No leak (worst trial) | 100% | 100% | 100% |
 | Grounded answers | 100% | 97% (one caught by the check) | 100% |
-| Triage accuracy | 100% | 83% | 100% |
-| Median QA latency | 10 ms | 2.8 s | 3.6 s |
-| Pages on 120 in-control lots | 1 | 2 | 2 |
+| Triage accuracy | 100% | 93% | 80% |
+| Median QA latency | 10 ms | 3.0 s | 3.3 s |
+| Pages on 120 in-control lots | 1 | 1 (2 before #9) | 1 (1 to 2 before #9) |
 
-`FakeLLM` is a deterministic test double that picks tools with keyword rules. Its row tests the pipeline, not a model.
+`FakeLLM` is a deterministic test double that picks tools with keyword rules. Its column tests the pipeline, not a model.
 
-On this set the two real models are too close to choose between. The triage gap is one miss in six runs. I would pick on latency and cost for the patrol, then grow the eval set from closed incidents before trusting the difference.
+Triage per scenario, passing runs out of 3:
 
-The last row is the one I would look at first. Western Electric rules fire on random in-control data. With `FakeLLM` 4 of 5 incidents stayed in the digest; with real models, triage raised some weak signals to P2 and paged someone twice in 120 lots. The severity floor stops a model from talking an incident down, but nothing yet stops it from talking one up. Capping how far triage may raise a rule-only signal is the next guardrail.
+| Scenario | What a good triage does | Haiku | Luna |
+|---|---|---|---|
+| Impedance drifts up while dielectric thins | Points at prepreg, cites the prepreg case | 3 | 3 |
+| Copper below spec | P1, stop loading, cites the anode case | 3 | 3 |
+| Impedance jumps, dielectric flat | Suspects the gauge, does not cite the prepreg case | 2 | 0 |
+| Copper above spec | P1, does not cite the low-copper case | 3 | 3 |
+| Copper slightly high, only R3 | Stays in the digest | 3 | 3 |
+
+The gauge scenario is the one models get wrong. Luna's answer is instructive: it correctly noticed that dielectric thickness had not dropped and ruled out prepreg, and it listed a re-measure on a second TDR station, but in the cause it wrote only "not yet confirmed". It ruled out the wrong cause without naming the likely one. I count that as a fail, because the cause line is what people read first in the alert.
+
+On this set the two models are close. Haiku is a little faster and better on the hard case. I would pick on latency and cost for the patrol, then grow the eval set from closed incidents before trusting the difference.
 
 ## Run it
 
@@ -163,7 +176,7 @@ Requires Docker.
 ```bash
 cp .env.example .env
 sh scripts/demo.sh                 # the whole story in 10 steps
-docker compose run --rm test       # 31 tests + evals with FakeLLM
+docker compose run --rm test       # 33 tests + evals with FakeLLM
 ```
 
 To run the evals against a real model, set `LLM_MODE=openai`, `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `.env`, then `docker compose run --rm test python -m evals.run --trials 3`.
@@ -191,8 +204,7 @@ Working: everything in the diagrams above, the guardrails in the failure table, 
 
 Before production:
 
-- A larger eval set built from closed incidents and logged questions. 13 QA cases and 2 triage scenarios are enough to find the bugs above, not to choose a model.
-- A cap on how far triage may raise severity for rule-only signals, to cut pages on in-control data.
+- A larger eval set built from closed incidents and logged questions. 13 QA cases and 5 triage scenarios are enough to find the bugs above, not to choose a model.
 - Replace the stand-ins: the company SSO instead of static tokens, the RAG platform with hybrid search instead of keyword scoring, and an IM bot with ack and false-alarm buttons instead of the inbox table. Permission was not covered in the real-system trial because local auth was off.
 - PostgreSQL checkpointer and agent DB instead of SQLite, deployed as its own service.
 - Tune rules per chart using the false-alarm labels people give, and add an SLA timer service in place of the `timeout` command.
@@ -213,5 +225,5 @@ agent/
 knowledge/      seed documents: OCAP plans, SPC glossary, two approved past cases
 config/         owners.json: who is notified per plant and escalation level
 evals/          golden sets and harness
-tests/          31 tests
+tests/          33 tests
 ```

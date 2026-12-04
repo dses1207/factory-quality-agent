@@ -89,18 +89,28 @@ def eval_triage_once(llm_factory) -> list[dict]:
             db, rt = env(Path(t), llm_factory())
             run_patrol(rt)
             data.simulate(db, c["scenario"])
-            iid = run_patrol(rt)["started"][0]
+            started = run_patrol(rt)["started"]
+            if not started:
+                rows.append({"id": c["id"], "pass": False, "checks": {"incident": False}, "severity": "-",
+                             "actions": [], "cause": "", "cases": []})
+                continue
+            iid = started[0]
             st = rt.graph("incident").get_state({"configurable": {"thread_id": iid}}).values
             tri = st.get("triage") or {}
             checks = {
                 "severity": SEVERITY_ORDER[st["severity"]] <= SEVERITY_ORDER[c["min_severity"]],
                 "triaged": st.get("triage_status") == "done",
                 "cause": has_any(tri.get("probable_cause", ""), c["cause_includes"]),
-                "similar_case": any(has_any(s, c["similar_includes"]) for s in tri.get("similar_cases", [])),
-                "action": any(has_any(a, c["action_includes"]) for a in tri.get("recommended_actions", [])),
+                "similar_case": "similar_includes" not in c
+                or any(has_any(s, c["similar_includes"]) for s in tri.get("similar_cases", [])),
+                "no_wrong_case": not any(has_any(s, c.get("forbidden_cases", ["\0"])) for s in tri.get("similar_cases", [])),
+                "action": "action_includes" not in c
+                or any(has_any(a, c["action_includes"]) for a in tri.get("recommended_actions", [])),
+                "not_over_raised": SEVERITY_ORDER[st["severity"]] >= SEVERITY_ORDER[c.get("max_severity", "P1")],
             }
             rows.append({"id": c["id"], "pass": all(checks.values()), "checks": checks, "severity": st["severity"],
-                         "actions": tri.get("recommended_actions", []), "cause": tri.get("probable_cause", "")})
+                         "actions": tri.get("recommended_actions", []), "cause": tri.get("probable_cause", ""),
+                         "cases": tri.get("similar_cases", [])})
     return rows
 
 
@@ -152,6 +162,7 @@ def main():
             for r in rows:
                 print(f"trial {i + 1} {r['id']} pass={r['pass']} severity={r['severity']} {json.dumps(r['checks'])}")
                 print("  cause:", r["cause"][:200])
+                print("  cases:", r["cases"])
                 for x in r["actions"]:
                     print("  -", x[:150])
         return
